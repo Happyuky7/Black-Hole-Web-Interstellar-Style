@@ -8,7 +8,7 @@
 
 Gargantua from *Interstellar*, ray-traced through real Kerr spacetime, live in your browser.
 
-[![Version](https://img.shields.io/badge/version-1.0.0-e4ab72.svg)](https://github.com/Happyuky7/Black-Hole-Web-Interstellar-Style/releases)
+[![Version](https://img.shields.io/badge/version-1.0.1-e4ab72.svg)](https://github.com/Happyuky7/Black-Hole-Web-Interstellar-Style/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e4ab72.svg)](LICENSE)
 [![Three.js](https://img.shields.io/badge/three.js-r181-black?logo=three.js)](https://threejs.org)
 [![WebGL2](https://img.shields.io/badge/WebGL-2.0-990000?logo=webgl)](https://caniuse.com/webgl2)
@@ -219,8 +219,8 @@ If you use the renderer or its physics write-up in a class, a talk or a paper, p
 @software{happyuky7_2026_blackholeweb,
   author  = {Happyuky7},
   title   = {Black Hole Web: Interstellar Style},
-  version = {1.0.0},
-  date    = {2026-10-09},
+  version = {1.0.1},
+  date    = {2026-12-19},
   license = {MIT},
   url     = {https://github.com/Happyuky7/Black-Hole-Web-Interstellar-Style}
 }

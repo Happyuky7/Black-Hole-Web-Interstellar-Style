@@ -1,6 +1,6 @@
 # The physics behind the renderer
 
-*Black Hole Web v1.0.0 · released 9 October 2026 · sources verified 9 October 2026*
+*Black Hole Web v1.0.1 · released 9 October 2026 · sources verified 9 October 2026*
 
 This page explains every equation the shader uses, how it is integrated on the GPU, how accurate it is, and what is still an approximation.
 

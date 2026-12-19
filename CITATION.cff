@@ -10,8 +10,8 @@ abstract: >-
 authors:
   - alias: Happyuky7
     website: "https://happyuky7.com/"
-version: 1.0.0
-date-released: 2026-10-09
+version: 1.0.1
+date-released: 2026-12-19
 license: MIT
 repository-code: "https://github.com/Happyuky7/Black-Hole-Web-Interstellar-Style"
 keywords:

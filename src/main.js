@@ -10,6 +10,13 @@ import { fatal } from './errors.js';
 import { openCredits } from './credits.js';
 import { APP_VERSION } from './version.js';
 import { music } from './audio.js';
+import { device, getSafeMode } from './device.js';
+
+// Safe mode (phones, weak PCs, or chosen on the start screen): native pixel
+// ratio capped at 1, lower ray-march budget, no SMAA, smaller 4K capture.
+const SAFE = getSafeMode();
+const SAFE_SCALE = device.mobile ? .5 : .7;
+const MIN_SCALE = .3;
 
 const app = document.querySelector('#app');
 
@@ -782,6 +789,7 @@ output.toneMapping = THREE.ACESFilmicToneMapping;
 output.toneMappingExposure = 1.0;
 composer.addPass(output);
 const smaa = new SMAAPass(1, 1);
+smaa.enabled = !SAFE;
 composer.addPass(smaa);
 
 // Display-referred film pass: luminance-weighted grain and 2.39:1 letterbox.
@@ -946,8 +954,9 @@ panel.innerHTML = `
   <div class="button-row three">
     <button id="pause"></button>
     <button id="reset" data-i18n="ui.reset"></button>
-    <button id="shot" data-i18n="ui.shot"></button>
+    <button id="shot" data-i18n="${SAFE?'ui.shotHd':'ui.shot'}"></button>
   </div>
+  ${SAFE?'<div class="safe-badge" data-i18n="ui.safeOn"></div>':''}
 
   <div class="physics" id="physics"></div>
   <div class="legend"><span data-i18n-html="ui.legend"></span> · <button type="button" class="link-btn" id="credits" data-i18n="ui.credits"></button> · <a class="link-btn" href="./physics.html" target="_blank" data-i18n="ui.physics"></a> · <a class="link-btn" href="https://github.com/Happyuky7/Black-Hole-Web-Interstellar-Style" target="_blank" rel="noopener">GitHub</a></div>
@@ -1109,7 +1118,7 @@ const controlDefs = [
   ['observer',null,4,140,.1,v=>`${v.toFixed(1)} r_g`],
   ['drift',null,0,1,.01,v=>`${v.toFixed(2)}×`],
   ['timeScale',null,0,3,.01,v=>`${v.toFixed(2)}×`],
-  ['renderScale',null,.55,1.35,.05,v=>`${Math.round(v*100)}%`],
+  ['renderScale',null,MIN_SCALE,1.35,.05,v=>`${Math.round(v*100)}%`],
 ];
 
 const inputs = {};
@@ -1181,6 +1190,10 @@ function setPreset(name){
   };
   setCamMode('orbit');
   Object.assign(state,presets[name]);
+  if(SAFE){
+    state.quality='rapido';
+    state.renderScale=Math.min(state.renderScale,SAFE_SCALE);
+  }
   if(state.iscoLock) state.inner=iscoRadius(state.spin)*1.018;
   panel.querySelector('#iscoLock').checked=state.iscoLock;
   panel.querySelector('#quality').value=state.quality;
@@ -1482,7 +1495,7 @@ function updateCamera(dt){
 
 const tmpSize=new THREE.Vector2();
 function resize(){
-  const dpr=Math.min(devicePixelRatio||1,2.0)*state.renderScale;
+  const dpr=Math.min(devicePixelRatio||1,SAFE?1.0:2.0)*state.renderScale;
   renderer.setPixelRatio(dpr);
   renderer.setSize(innerWidth,innerHeight,false);
   composer.setPixelRatio(dpr);
@@ -1493,6 +1506,8 @@ function resize(){
 }
 addEventListener('resize',resize);
 
+const SHOT_KEY=SAFE?'ui.shotHd':'ui.shot';
+const [SHOT_W,SHOT_H]=SAFE?[1920,1080]:[3840,2160];
 async function capture4K(){
   const btn=panel.querySelector('#shot');
   if(btn.disabled)return;
@@ -1501,20 +1516,21 @@ async function capture4K(){
   const oldScale=state.renderScale;
   const oldQuality=state.quality;
   try{
-    // 4K output; Pro quality is used to avoid pathological GPU times on Ultra.
-    state.quality='pro'; applyState();
+    // 4K output (1080p in safe mode: a single 4K frame can hang a phone GPU);
+    // Pro quality is used to avoid pathological GPU times on Ultra.
+    state.quality=SAFE?'rapido':'pro'; applyState();
     renderer.setPixelRatio(1);
-    renderer.setSize(3840,2160,false);
+    renderer.setSize(SHOT_W,SHOT_H,false);
     composer.setPixelRatio(1);
-    composer.setSize(3840,2160);
-    uniforms.uResolution.value.set(3840,2160);
-    setPostSize(3840,2160);
+    composer.setSize(SHOT_W,SHOT_H);
+    uniforms.uResolution.value.set(SHOT_W,SHOT_H);
+    setPostSize(SHOT_W,SHOT_H);
     composer.render();
     await new Promise(resolve=>renderer.domElement.toBlob(blob=>{
       if(blob){
         const a=document.createElement('a');
         a.href=URL.createObjectURL(blob);
-        a.download=`gargantua-kerr-${Date.now()}-4k.png`;
+        a.download=`gargantua-kerr-${Date.now()}-${SAFE?'1080p':'4k'}.png`;
         a.click();
         setTimeout(()=>URL.revokeObjectURL(a.href),1000);
       }
@@ -1526,7 +1542,8 @@ async function capture4K(){
     state.paused=wasPaused;
     panel.querySelector('#quality').value=state.quality;
     syncInputs();applyState(true);
-    btn.disabled=false;btn.textContent=t('ui.shot');
+    btn.disabled=false;btn.textContent=t(SHOT_KEY);
+    perf.skip=5;
   }
 }
 panel.querySelector('#shot').addEventListener('click',capture4K);
@@ -1558,10 +1575,105 @@ export function playMusic(){
 cam.dist=state.observer*1.8; cam.incl=state.inclination-8; cam.az=state.azimuth-.5;
 resize();
 
+// ---------- Performance watchdog ----------
+// If frames stay slow, step the quality down on its own; if even the minimum
+// is too much (or one frame nearly hangs the GPU), stop rendering entirely
+// before the device freezes, overheats or the driver resets.
+const perf={ema:16,slowFor:0,lastDrop:0,skip:90,halted:false};
+addEventListener('visibilitychange',()=>{ perf.skip=10; perf.slowFor=0; });
+
+const perfToast=document.createElement('div');
+perfToast.className='perf-toast';
+perfToast.setAttribute('role','status');
+perfToast.hidden=true;
+document.body.appendChild(perfToast);
+let toastTimer=0;
+function toast(key,vars){
+  perfToast.textContent=t(key,vars);
+  perfToast.hidden=false;
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{ perfToast.hidden=true; },5000);
+}
+
+const haltBox=document.createElement('div');
+haltBox.className='fatal perf-halt';
+haltBox.setAttribute('role','alertdialog');
+haltBox.hidden=true;
+haltBox.innerHTML=`
+  <div class="fatal-card">
+    <h2 data-i18n="perf.haltTitle"></h2>
+    <p class="fatal-msg" data-i18n="perf.haltBody"></p>
+    <div class="device-alert-actions">
+      <button type="button" class="intro-enter" id="haltHome" data-i18n="nav.back"></button>
+      <button type="button" class="intro-link" id="haltResume" data-i18n="perf.resume"></button>
+    </div>
+  </div>`;
+document.body.appendChild(haltBox);
+applyI18n(haltBox);
+haltBox.querySelector('#haltHome').addEventListener('click',()=>location.assign('./'));
+haltBox.querySelector('#haltResume').addEventListener('click',()=>{
+  haltBox.hidden=true;
+  perf.halted=false; perf.skip=30; perf.slowFor=0; perf.ema=16;
+  // Do not immediately re-check: give it a fair chance at the minimum.
+  perf.lastDrop=performance.now()+8000;
+});
+
+function halt(){
+  perf.halted=true;
+  haltBox.hidden=false;
+  haltBox.querySelector('#haltHome').focus();
+}
+
+function degrade(){
+  if(state.quality!=='rapido'){
+    state.quality='rapido';
+    panel.querySelector('#quality').value='rapido';
+  } else if(smaa.enabled){
+    smaa.enabled=false;
+  } else if(state.renderScale>MIN_SCALE+.001){
+    state.renderScale=Math.max(MIN_SCALE,Math.round((state.renderScale-.15)*20)/20);
+  } else {
+    return false;
+  }
+  syncInputs();
+  applyState(true);
+  panel.querySelectorAll('[data-preset]').forEach(b=>b.classList.remove('active'));
+  toast('perf.lowered',{scale:Math.round(state.renderScale*100)});
+  return true;
+}
+
+function watchdog(ms,now){
+  if(perf.skip>0){ perf.skip--; return; }
+  if(perf.halted || panel.querySelector('#shot').disabled) return;
+  // One frame this long means the GPU is close to a driver timeout.
+  if(ms>1500){
+    const atMin=state.quality==='rapido' && !smaa.enabled && state.renderScale<=MIN_SCALE+.001;
+    if(atMin) halt();
+    else {
+      state.quality='rapido'; panel.querySelector('#quality').value='rapido';
+      smaa.enabled=false; state.renderScale=MIN_SCALE;
+      syncInputs(); applyState(true);
+      toast('perf.lowered',{scale:Math.round(MIN_SCALE*100)});
+    }
+    perf.skip=20; perf.slowFor=0; perf.lastDrop=now;
+    return;
+  }
+  perf.ema+=(ms-perf.ema)*.1;
+  const slow=perf.ema>60;            // below ~16 fps
+  perf.slowFor=slow?perf.slowFor+ms/1000:Math.max(0,perf.slowFor-ms/2000);
+  if(perf.slowFor>2.5 && now-perf.lastDrop>3000){
+    perf.slowFor=0; perf.lastDrop=now; perf.skip=10;
+    if(!degrade() && perf.ema>250) halt(); // under 4 fps at the minimum
+  }
+}
+
 let last=performance.now();
 function tick(now){
   requestAnimationFrame(tick);
-  const dt=Math.min((now-last)/1000,.05);last=now;
+  const raw=now-last; last=now;
+  if(perf.halted) return;
+  const dt=Math.min(raw/1000,.05);
+  watchdog(raw,now);
   if(!state.paused) uniforms.uTime.value += dt*state.timeScale;
   updateCamera(dt);
   filmPass.uniforms.uTime.value = now/1000;
